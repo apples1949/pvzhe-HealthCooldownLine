@@ -1610,6 +1610,16 @@ public void Initialize(XWModRuntimeContext context)
 		catch { }
 		Vector2 fixScale = new Vector2((gsx < 0f) ? -1f : 1f, (gsy < 0f) ? -1f : 1f);
 		float fixRot = (System.Math.Abs(gr) > 0.001f) ? -gr : 0f;
+		// ★ v1.29.0地形跟随（修复「屋顶地图左侧斜坡格上 CD行不跟地形」）：
+		//以前锚点一律用角色**逻辑坐标** cgp.Y；但角色的「视觉脚底」在斜坡格上并不在逻辑 Y上：
+		//精灵组 `SpriteGroup.Position.Y = -z`（TowerDefenseCharacter.ApplySpriteGroupZPosition），
+		//落地时 `z == groundHeight`（TowerDefenseGroundItemBase.groundHeight的 setter同步），
+		//而屋顶地图第1~5列的地形高度曲线采样值是负的（第1列 -100~-80 …第5列 -20~0）
+		// ⇒精灵与原生血条整体下移，本 Mod的 CD行却留在平台行高上，斜坡上最多错位100px。
+		// ⇒锚点改成**与原生血条同源**的 spriteGroup全局 Y（见 ResolveVisualAnchorY）。
+		//平地（z=0）时新值 ==旧值，行为完全不变。
+		float baseY = cgp.Y;
+		try { baseY = ResolveVisualAnchorY(character, cgp.Y); } catch { }
 
 		// v1.11.6：双格植物（寒冰/毁灭加农炮、热狗射手等）——角色原点在左格，行标签右移半格，
 		//   让文字"居中到两格中间"。
@@ -1643,7 +1653,7 @@ public void Initialize(XWModRuntimeContext context)
 				//   Label 的左上角坐标，不是中心。
 				lbl.GlobalPosition = new Vector2(
 					cgp.X - 80f + dwShift,
-					cgp.Y - 38f - lift - i * LineHeight);
+					baseY - 38f - lift - i * LineHeight);
 				lbl.Size = new Vector2(160f, LineHeight);
 			}
 			else if (lbl.Visible)
@@ -1651,6 +1661,35 @@ public void Initialize(XWModRuntimeContext context)
 				lbl.Visible = false;
 			}
 		}
+	}
+
+	/// <summary>
+	/// ★ v1.29.0：把文字锚点的 Y从**逻辑坐标**换成**视觉脚底坐标**（斜坡/台阶地图跟随地形）。
+	///
+	///为什么用 spriteGroup而不是 `character.z`：
+	/// ·游戏原生血条（`ShowHealthComponent.TryGetSharedDrawCenter`，ShowHealthComponent.cs:749）
+	///的锚点是 `parent.GetLogicalGlobalTransform(_viewHost) * showHealthOffset`，
+	///而 `_viewHost = parent.spriteGroup`（同文件 :211）⇒ **原生血条跟着精灵组走**；
+	/// · `showHealthOffset`默认 `Vector2.Zero`（TowerDefenseCharacter.cs:299），所以原生血条
+	///的中心 Y就是 spriteGroup的全局 Y；本 Mod的 CD行以它为基准再 -38才是「贴在血条上方」。
+	/// ·斜坡格上 `spriteGroup.Position.Y = -z`、`z = groundHeight`（负值）⇒ spriteGroup下移，
+	///这正好是玩家看到的「植物/僵尸脚底」高度。
+	///兜底：个别角色没有 SpriteGroup子节点时退回 `逻辑Y - z`（z落地时等于 groundHeight）。
+	///取不到（角色已释放等）时返回逻辑 Y，行为与 v1.28.0完全一致。
+	/// </summary>
+	private static float ResolveVisualAnchorY(TowerDefenseCharacter character, float logicalY)
+	{
+		try
+		{
+			if (character == null) { return logicalY; }
+			Node2D sg = character.spriteGroup;
+			if (sg != null && GodotObject.IsInstanceValid(sg))
+			{
+				return sg.GlobalPosition.Y;
+			}
+			return logicalY - (float)character.z;
+		}
+		catch { return logicalY; }
 	}
 
 	/// <summary>叠种分组用的槽位键（角色全局位置量化到 8px 网格）。</summary>
@@ -3656,6 +3695,13 @@ public void Initialize(XWModRuntimeContext context)
 	partial void CollectZombieCdLinesB(ComponentManager cm, TowerDefenseCharacter character,
 		string charName, System.Collections.Generic.List<(string Text, Color Color, double Total)> lines);
 
+	/// <summary>
+	///僵尸附加行的 **C批实现点**（ZombieCdC.cs，0.33.0新增7只僵尸）。
+	///语义与 A/B完全相同：门控（僵尸类型 / 「显示僵尸冷却」开关 /总开关 /行数）已在外层做过。
+	/// </summary>
+	partial void CollectZombieCdLinesC(ComponentManager cm, TowerDefenseCharacter character,
+		string charName, System.Collections.Generic.List<(string Text, Color Color, double Total)> lines);
+
 	// ================================================================ v1.27.0 图鉴静态 CD 扩展点
 	//
 	// ── 为什么另开一对 partial（而不是复用上面两个）────────────────────────
@@ -3675,6 +3721,11 @@ public void Initialize(XWModRuntimeContext context)
 
 	/// <summary>图鉴静态 CD 的 **B 批实现点**（ZombieCdB.cs），语义同 A。</summary>
 	partial void CollectAlmanacStaticCdB(string charName, string saveKey,
+		System.Collections.Generic.List<(string Text, Color Color, double Total)> lines);
+
+
+	/// <summary>图鉴静态 CD的 **C批实现点**（ZombieCdC.cs，0.33.0新增僵尸），语义同 A/B。</summary>
+	partial void CollectAlmanacStaticCdC(string charName, string saveKey,
 		System.Collections.Generic.List<(string Text, Color Color, double Total)> lines);
 
 	/// <summary>
@@ -3724,6 +3775,8 @@ public void Initialize(XWModRuntimeContext context)
 
 			try { CollectZombieCdLinesB(cm, character, charName, lines); }
 			catch (Exception ex) { WarnOnceZombie(ref _zbBFaultReported, "B", ex); }
+			try { CollectZombieCdLinesC(cm, character, charName, lines); }
+			catch (Exception ex) { WarnOnceZombie(ref _zbCFaultReported, "C", ex); }
 		}
 		catch { }
 	}
@@ -4004,6 +4057,8 @@ public void Initialize(XWModRuntimeContext context)
 				catch (Exception ex) { WarnOnceZombie(ref _zbStaticAFault, "图鉴静态A", ex); }
 				try { CollectAlmanacStaticCdB(charName, saveKey, lines); }
 				catch (Exception ex) { WarnOnceZombie(ref _zbStaticBFault, "图鉴静态B", ex); }
+				try { CollectAlmanacStaticCdC(charName, saveKey, lines); }
+				catch (Exception ex) { WarnOnceZombie(ref _zbStaticCFault, "图鉴静态C", ex); }
 			}
 			else
 			{
@@ -6185,6 +6240,11 @@ public void Initialize(XWModRuntimeContext context)
 			//   （TowerDefenseZombieBalloonBlover.cs:120 `_timer.Run("Clover", 8.0)`，同款 :137）
 			//   走通用通道 ② 显示，原来露英文键名 `Clover 8.0s` ⇒ 补映射变中文。
 			case "Clover": return "吹飞";
+			// ★ v1.29.0（0.33新增僵尸「巨人号飞艇」）：它的空投计时器键名是 `Release`
+			// （TowerDefenseZombieGargantuarAirship.cs:39 `_timer.Run("Release", GD.RandRange(7.0,10.0))`，
+			// :178投完一轮再 Run；其 ComponentSet的 TimerDefinition也声明了 `{"Release":8.0}`）
+			// ⇒走通用通道②显示，以前会露出英文键名 `Release7.4s`，补映射变中文。
+			case "Release": return "空投";
 			default: return key;
 		}
 	}

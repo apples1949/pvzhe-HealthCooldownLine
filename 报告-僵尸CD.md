@@ -339,3 +339,51 @@ FAILED = none  -> 全部 84 项特征串命中（另有 8 个僵尸按设计走�
 | `mods\HealthCooldownLine\研究-僵尸CD\A批-研究.md` / `B批-研究.md` | 逐僵尸证据与研究结论 |
 | `mods\HealthCooldownLine\研究-僵尸CD\_verify_dll_A.py` / `_verify_dll_owner.py` | DLL 特征串核对脚本（按字节搜 UTF-16LE，可复跑） |
 | `mods\HealthCooldownLine\报告-僵尸CD.md` | 本报告 |
+
+---
+
+## 11. v1.29.0 追加：游戏 0.33.0.0 新增的 7 只僵尸 + 屋顶斜坡地形跟随
+
+> 本节是 0.33 适配轮（2026-11-22）的追加记录。判据、词表、可显示性口径与 §2/§6 **完全一致**；
+> 逐条证据与行号见 `_work\reports\cdmod.md` §1.2 / §2。
+
+### 11.1 新增僵尸清单的来源
+
+不是照抄更新日志，而是**版本差集**：`Asset\Config\Character\CharacterResource.json` 的 0.33 与 0.32 键集合相减，
+以 `Zombie` 开头的 7 个即 0.33 新增（0.32 独有 0 个）。
+
+### 11.2 逐只结论（与 §3 同一张表的口径）
+
+| # | 僵尸 | 显示文案 | 状态 | 证据（0.33 文件:行号） |
+|---|---|---|---|---|
+| 1 | 巨人号飞艇 `ZombieGargantuarAirship` | `乘客 N`（数值行）+ 通用通道② `空投 X.Xs`（7~10s/轮） | 🆕 数值行新增＋②中文化（`Release → 空投`） | `…GargantuarAirship.cs:10`（`_passengers = 4`）、`:39`/`:178`（`Run("Release", RandRange(7,10))`）、`:136-146`（投一只 -1）；`…ComponentSet.tres:31-36`（`{"Release":8.0}`） |
+| 2 | 气球小鬼僵尸 `ZombieBalloonImp` | 无 | ❌ 无秒级计时器（只有 `speed/pop/emerging` 与护具血量，护具由原生血条显示） | `…BalloonImp.cs:24-34`、`:321-341` |
+| 3 | 窝瓜跳跳球僵尸 `ZombiePogoballSquash` | 无 | ❌ `jumpWait` 是次数计数器（随机 2~3 次后重置），砸地只有 0.25/0.5s ⇒ 不是时间 | `…PogoballSquash.cs:46`、`:205`、`:224`、`:729-735` |
+| 4 | 魅惑海妖僵尸 `ZombieSeaDemonHP` | `召唤 X.Xs` / `召唤 就绪` | ♻ A 批海妖分支按 `charName.StartsWith("ZombieSeaDemon")` 前缀命中（字段同名同义） | `…TowerDefenseZombieSeaDemonHP.cs:13`、`:15`、`:99-112`、`:195-224` |
+| 5 | 支援橄榄投石车僵尸 `ZombieCatapultFB` | `剩弹 20/20` | ♻ 通用通道⑤（`character.catapult`，`fireInterval` 1.5s 低于≥5s 判据不另做行） | `…CatapultFBComponentSet.tres:18`、`:24-26`；`CatapultComponent.cs:33/37/101` |
+| 6 | 撑杆雪橇车僵尸 `ZombieZamboniPolevaulter` | 无 | ❌ 撑杆跳是一次性 `_jumpUsed` + 动画帧推进，无秒计时 | `…ZamboniPolevaulter.cs:33`、`:139-165`、`:133-136` |
+| 7 | 幽灵玩偶匣僵尸 `ZombieJackGhost` | `自爆 X.Xs`（9~20s）＋魅惑态 `脱离 X.Xs`（40s） | 🆕 双段（第二段仅 `timer>0` 时出现） | `…JackGhost.cs:87/91-95/168/285-295/578-586`、`:117-119`、`:267-277` |
+
+**统计**：🆕 新增分支 2（飞艇、玩偶匣）｜♻ 既有通道已覆盖并核对 2（海妖、橄榄投石车）｜❌ 源码无秒级计时 3（气球小鬼、窝瓜跳跳球、撑杆雪橇车）。
+与 §6 的口径一致：**「不可显示」必须给出源码层面的原因，不虚构、不硬凑**。
+
+### 11.3 屋顶（及其它带高差地图）斜坡地形跟随 —— 修复说明
+
+- **根因**：CD 行锚点用的是角色**逻辑坐标**，而精灵与游戏原生血条用的是 **`SpriteGroup` 脚底坐标**
+  （`ShowHealthComponent.cs:211` `_viewHost = parent.spriteGroup`、`:749` 取它的全局变换；
+  `TowerDefenseCharacter.cs:3768-3778` `spriteGroup.Position.Y = -z`；落地时 `z = groundHeight`
+  （`TowerDefenseGroundItemBase.cs:51-70`））。屋顶第 1~5 列地形高度是负值（`FrontlawnMapRoof.tres:6-74`：-100~-80 … -20~0），
+  ⇒ 精灵/血条整体下移，CD 行留在平台行高上 ⇒ 第 1 列最多偏 **90px**（第 2/3/4/5 列 70/50/30/10px）。
+- **修法**：锚点改用 `spriteGroup.GlobalPosition.Y`（与原生血条同源），取不到时回退 `逻辑Y - z`；
+  平地图 `z=0` ⇒ 坐标与 v1.28.0 逐像素相同。
+- **顺带覆盖**：山谷地图水沟行（`-13`）与最后一行（`+20`）的 CD 行也一并归位。
+
+### 11.4 图鉴静态「满CD」新增
+
+| 僵尸 | 图鉴静态值 | 依据 |
+|---|---|---|
+| 巨人号飞艇 | `空投 7~10s` | `Run("Release", RandRange(7,10))`（定义默认 8.0 被 Run 覆盖） |
+| 幽灵玩偶匣僵尸 | `自爆 9~20s` | `bombTime = RandRange(9,20)` |
+
+（魅惑海妖僵尸由 A 批静态表的 `ZombieSeaDemon` 前缀命中 `召唤 15.0s`，**不重复写**；
+支援橄榄投石车僵尸只有「剩弹」非计时；其余 3 只无计时。）
