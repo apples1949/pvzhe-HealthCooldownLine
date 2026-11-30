@@ -4193,7 +4193,8 @@ public void Initialize(XWModRuntimeContext context)
 		EnsureCdPanelShell(optionRoot);
 		VBoxContainer col2 = _cdPanelCol2;
 		VBoxContainer col3 = _cdPanelCol3;
-		if (col2 == null || col3 == null) { return; }
+		VBoxContainer col4 = _cdPanelCol4;
+		if (col2 == null || col3 == null || col4 == null) { return; }
 
 		CheckBox cb = new CheckBox();
 		cb.Name = OptionCheckBoxName;
@@ -4235,14 +4236,15 @@ public void Initialize(XWModRuntimeContext context)
 
 		string[] ftext = { "装填与核能", "障碍物消失", "障碍物血量", "生成计时", "角色计时器其他CD", "成长与充能", "产出倒计时", "战斗辅助", "等级与加速" };
 		// v1.13.5：**显示顺序表**（用户要求："战斗辅助"与"生成计时"互换位置）——
-		//   功能索引不变（文本/配置键/探针仍按原 idx），只调显示位次与"前5/后5"的列分配。
+		//   功能索引不变（文本/配置键/探针仍按原 idx），只调显示位次与列分配。
+		// ★★ 2026-11-30：两列 → **三列**（超高修复）：前 5 个进中列(col3)，后 4 个进右列(col4)。
 		int[] order = { 0, 1, 2, 7, 8, 5, 6, 3, 4 };   // v1.15.2：角色计时其他CD(4) 与 等级与加速(8) 互换位置
 		for (int k = 0; k < order.Length; k++)
 		{
 			int idx = order[k];   // 捕获副本（for 循环变量共享，必须复制）
 			CheckBox fcb = MakeFeatureCheckBox("ModFeatureCb" + idx, ftext[idx],
 				GetFeatureValue(idx), idx);
-			VBoxContainer target = (k < 5) ? col2 : col3;
+			VBoxContainer target = (k < 5) ? col3 : col4;
 			target.AddChild(fcb);
 			// v1.15.2：为"说明型"开关加一行小字说明（战斗辅助 / 角色计时器其他CD / 等级与加速），
 			//   文字多则自动换行（AutowrapMode + 限定宽度）。
@@ -4274,10 +4276,11 @@ public void Initialize(XWModRuntimeContext context)
 		AppendZombieCdControls(col2);
 		AppendZombieBoostControls(col2);
 
-		// ★ v1.27.0：「图鉴显示冷却」—— 只管图鉴/详情面板的静态叠加（留在第 3 列，署名行之前）
-		AppendAlmanacCdControls(col3);
+		// ★ v1.27.0：「图鉴显示冷却」—— 只管图鉴/详情面板的静态叠加。
+		// ★ 2026-11-30：移到**第 1 列**（和总开关/僵尸开关这些"显示类"放一起，三列高度更均衡）。
+		AppendAlmanacCdControls(col2);
 
-		// ★ v1.15.4：署名/防冒用行放在**第三列的最后一行**（用户要求；原在第 1 列游戏列表下方）
+		// ★ v1.15.4：署名/防冒用行放在**最后一列的最后一行**（用户要求；原在第 1 列游戏列表下方）
 		Label sign = new Label();
 		sign.Name = OptionAuthorLabelName;
 		sign.Text = "apple1949开发中 请勿冒用发布！";
@@ -4286,7 +4289,7 @@ public void Initialize(XWModRuntimeContext context)
 		sign.AddThemeColorOverride("font_outline_color", new Color(0, 0, 0, 1));
 		sign.AddThemeConstantOverride("outline_size", 5);
 		sign.AddThemeFontSizeOverride("font_size", 14);
-		col3.AddChild(sign);
+		col4.AddChild(sign);
 
 		// ★★ 2026-10-13（用户要求）：开关已在独立面板里 ⇒ 这里只做两件事：
 		//   ① 列序归位（原生列 / 位置编辑器列 / mod 按钮列）
@@ -4344,6 +4347,7 @@ public void Initialize(XWModRuntimeContext context)
 	private CanvasLayer _cdPanelLayer;
 	private VBoxContainer _cdPanelCol2;
 	private VBoxContainer _cdPanelCol3;
+	private VBoxContainer _cdPanelCol4;   // ★ 2026-11-30：三列布局的第 3 列（右列）
 	private bool _cdPanelBuilt;
 	private bool _cdPanelVisible;
 	private bool _cdPauseSaved;
@@ -4368,55 +4372,112 @@ public void Initialize(XWModRuntimeContext context)
 			ColorRect dim = new ColorRect();
 			dim.Color = new Color(0f, 0f, 0f, 0.35f);
 			dim.SetAnchorsPreset(Control.LayoutPreset.FullRect);
-			dim.MouseFilter = Control.MouseFilterEnum.Stop;       // 挡住下层点击
+			dim.MouseFilter = Control.MouseFilterEnum.Ignore;     // 只负责压暗；点击交给下面的遮罩按钮
 			layer.AddChild(dim, false, Node.InternalMode.Disabled);
+
+			// ★★ 2026-11-30：全屏透明遮罩按钮 —— 点面板外任意处也能关（玩家找不到关闭按钮时的兜底）
+			Button backdrop = new Button();
+			backdrop.Name = "ModCdPanelBackdrop";
+			backdrop.Flat = true;
+			backdrop.FocusMode = Control.FocusModeEnum.None;
+			backdrop.Text = "";
+			backdrop.SetAnchorsPreset(Control.LayoutPreset.FullRect);
+			backdrop.MouseFilter = Control.MouseFilterEnum.Stop;
+			backdrop.ProcessMode = Node.ProcessModeEnum.Always;
+			StyleInvisibleButton(backdrop);
+			backdrop.Pressed += () => { try { SetCdPanelVisible(false); } catch { } };
+			layer.AddChild(backdrop, false, Node.InternalMode.Disabled);
+			layer.MoveChild(backdrop, 1);    // 在压暗层之上、面板之下
 
 			CenterContainer center = new CenterContainer();
 			center.SetAnchorsPreset(Control.LayoutPreset.FullRect);
 			center.MouseFilter = Control.MouseFilterEnum.Ignore;
 			layer.AddChild(center, false, Node.InternalMode.Disabled);
 
+			// ★★ 2026-11-30（玩家反馈「导入更新后设置界面看不到关闭按钮」）：
+			//   原「两列 + 底部关闭」在逻辑视口 1333×600 里内容高 691px（左列 9 行 + 4 条小字、
+			//   右列 6 行），CenterContainer 一旦超高就不再居中 —— 标题被顶到屏幕最上沿、
+			//   底部「关闭」被推到视口外（实机实测 rect y=971.7 > 窗口高 864）。
+			//   修复三点：
+			//     ① 内容改**三列**：实测最高一列约 390 逻辑px、整块面板约 398 逻辑px，600 高的视口放得下；
+			//     ② 「关闭」移到**标题栏右上角**（与本工作区其它 Mod 面板同一套观感），
+			//        以后再往面板里加开关也不会把它挤出屏幕；
+			//     ③ 再加一层全屏透明遮罩按钮：点面板外任意处也能关（关闭按钮的兜底）。
 			PanelContainer panel = new PanelContainer();
 			panel.CustomMinimumSize = new Vector2(780f, 0f);
+			panel.MouseFilter = Control.MouseFilterEnum.Stop;     // ★ 面板本体吃掉点击 ⇒ 不会穿透到遮罩被误关
 			center.AddChild(panel, false, Node.InternalMode.Disabled);
 
 			VBoxContainer box = new VBoxContainer();
 			box.AddThemeConstantOverride("separation", 6);
 			panel.AddChild(box, false, Node.InternalMode.Disabled);
 
+			HBoxContainer head = new HBoxContainer();
+			head.Name = "ModCdPanelHeader";
+			head.AddThemeConstantOverride("separation", 8);
+			box.AddChild(head);
+
 			Label title = new Label();
+			title.Name = "ModCdPanelTitle";
 			title.Text = "冷却倒计时 · 开关";
 			title.HorizontalAlignment = HorizontalAlignment.Center;
+			title.VerticalAlignment = VerticalAlignment.Center;
+			title.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
 			title.AddThemeFontSizeOverride("font_size", 18);
 			title.AddThemeColorOverride("font_outline_color", new Color(0f, 0f, 0f, 1f));
 			title.AddThemeConstantOverride("outline_size", 5);
-			box.AddChild(title);
+			head.AddChild(title);
+
+			Button close = new Button();
+			close.Name = "ModCdPanelClose";
+			close.Text = "关闭";
+			close.CustomMinimumSize = new Vector2(72f, 34f);
+			close.ProcessMode = Node.ProcessModeEnum.Always;
+			BattleOptionColumns.ApplyDarkButtonStyle(close);
+			close.Pressed += () => { try { SetCdPanelVisible(false); } catch { } };
+			head.AddChild(close);
 
 			HBoxContainer cols = new HBoxContainer();
 			cols.Name = OptionColumnsName;     // 沿用旧名 ⇒ 上面那段"幂等校准"逻辑照旧可用
 			cols.AddThemeConstantOverride("separation", 24);
 			cols.Alignment = BoxContainer.AlignmentMode.Center;
+			cols.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
 			box.AddChild(cols);
-			VBoxContainer c2 = new VBoxContainer();
+			VBoxContainer c2 = new VBoxContainer();   // 第 1 列：总开关 / 只显示≥5秒 / 僵尸冷却 / 僵尸加成 / 图鉴
 			c2.AddThemeConstantOverride("separation", 4);
 			cols.AddChild(c2);
-			VBoxContainer c3 = new VBoxContainer();
+			VBoxContainer c3 = new VBoxContainer();   // 第 2 列：9 类功能开关 前 5 个
 			c3.AddThemeConstantOverride("separation", 4);
 			cols.AddChild(c3);
+			VBoxContainer c4 = new VBoxContainer();   // 第 3 列：9 类功能开关 后 4 个 + 署名
+			c4.AddThemeConstantOverride("separation", 4);
+			cols.AddChild(c4);
 			_cdPanelCol2 = c2;
 			_cdPanelCol3 = c3;
-
-			Button close = new Button();
-			close.Name = "ModCdPanelClose";
-			close.Text = "关闭";
-			close.CustomMinimumSize = new Vector2(0f, 44f);
-			close.ProcessMode = Node.ProcessModeEnum.Always;
-			close.Pressed += () => { try { SetCdPanelVisible(false); } catch { } };
-			box.AddChild(close);
+			_cdPanelCol4 = c4;
 
 			layer.Visible = false;
 			_cdPanelLayer = layer;
 			_cdPanelBuilt = true;
+		}
+		catch { }
+	}
+
+	/// <summary>
+	/// 把 Button 的所有状态样式清空 ⇒ 全屏遮罩按钮不画任何背景（悬浮/按下都不亮），只负责接点击。
+	/// 与 `PosEditorRow.StyleInvisible` 同款；本文件不链接那个组件，故内联一份。
+	/// </summary>
+	private static void StyleInvisibleButton(Button b)
+	{
+		try
+		{
+			if (b == null || !GodotObject.IsInstanceValid(b)) { return; }
+			StyleBoxEmpty empty = new StyleBoxEmpty();
+			b.AddThemeStyleboxOverride("normal", empty);
+			b.AddThemeStyleboxOverride("hover", empty);
+			b.AddThemeStyleboxOverride("pressed", empty);
+			b.AddThemeStyleboxOverride("focus", empty);
+			b.AddThemeStyleboxOverride("disabled", empty);
 		}
 		catch { }
 	}
@@ -4490,6 +4551,7 @@ public void Initialize(XWModRuntimeContext context)
 			if (!_cdPanelBuilt || _cdPanelLayer == null || !GodotObject.IsInstanceValid(_cdPanelLayer)) { return; }
 			VBoxContainer c2 = _cdPanelCol2;
 			VBoxContainer c3 = _cdPanelCol3;
+			VBoxContainer c4 = _cdPanelCol4;
 			if (c2 == null || !GodotObject.IsInstanceValid(c2)) { return; }
 			if (c2.FindChild(OptionCheckBoxName, true, false) != null) { return; }   // 已有 ⇒ 幂等
 
@@ -4521,14 +4583,16 @@ public void Initialize(XWModRuntimeContext context)
 
 			string[] ftext = { "装填与核能", "障碍物消失", "障碍物血量", "生成计时", "角色计时器其他CD", "成长与充能", "产出倒计时", "战斗辅助", "等级与加速" };
 			int[] order = { 0, 1, 2, 7, 8, 5, 6, 3, 4 };
+			VBoxContainer mid = (c3 != null && GodotObject.IsInstanceValid(c3)) ? c3 : c2;
+			VBoxContainer right = (c4 != null && GodotObject.IsInstanceValid(c4)) ? c4 : mid;
 			for (int k = 0; k < order.Length; k++)
 			{
 				int idx = order[k];
 				CheckBox fcb = MakeFeatureCheckBox("ModFeatureCb" + idx, ftext[idx], GetFeatureValue(idx), idx);
-				((k < 5) ? c2 : (c3 != null && GodotObject.IsInstanceValid(c3) ? c3 : c2)).AddChild(fcb);
+				((k < 5) ? mid : right).AddChild(fcb);
 			}
-			// ★ v1.27.0：「图鉴显示冷却」（留在第 3 列）
-			AppendAlmanacCdControls((c3 != null && GodotObject.IsInstanceValid(c3)) ? c3 : c2);
+			// ★ v1.27.0：「图鉴显示冷却」；★ 2026-11-30：随主建路径一起挪到第 1 列
+			AppendAlmanacCdControls(c2);
 			Info("CD 面板内容已补齐（总开关 + 只显示≥5秒 + 显示僵尸冷却 + 僵尸显示加成 + 9 类开关 + 图鉴显示冷却）。");
 		}
 		catch (Exception ex) { Warn("填 CD 面板内容异常（已吞）：" + ex.Message); }
