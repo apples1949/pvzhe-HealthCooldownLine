@@ -2467,7 +2467,11 @@ public void Initialize(XWModRuntimeContext context)
 					{
 						prodTypeStr = (_fProdType.GetValue(pc) as string) ?? "";
 					}
-					if (prodTypeStr.IndexOf("Coin", StringComparison.OrdinalIgnoreCase) >= 0)
+					if (prodTypeStr.IndexOf("Brain", StringComparison.OrdinalIgnoreCase) >= 0)
+					{
+						label = "脑光";     // 0.34：僵尸向日葵等的 BrainSun
+					}
+					else if (prodTypeStr.IndexOf("Coin", StringComparison.OrdinalIgnoreCase) >= 0)
 					{
 						label = "金币";
 					}
@@ -3702,6 +3706,13 @@ public void Initialize(XWModRuntimeContext context)
 	partial void CollectZombieCdLinesC(ComponentManager cm, TowerDefenseCharacter character,
 		string charName, System.Collections.Generic.List<(string Text, Color Color, double Total)> lines);
 
+	/// <summary>
+	///僵尸附加行的 **D批实现点**（ZombieCdD.cs，0.34.0新增6只僵尸）。
+	///语义与 A/B/C 相同：门控已在外层做过。
+	/// </summary>
+	partial void CollectZombieCdLinesD(ComponentManager cm, TowerDefenseCharacter character,
+		string charName, System.Collections.Generic.List<(string Text, Color Color, double Total)> lines);
+
 	// ================================================================ v1.27.0 图鉴静态 CD 扩展点
 	//
 	// ── 为什么另开一对 partial（而不是复用上面两个）────────────────────────
@@ -3726,6 +3737,10 @@ public void Initialize(XWModRuntimeContext context)
 
 	/// <summary>图鉴静态 CD的 **C批实现点**（ZombieCdC.cs，0.33.0新增僵尸），语义同 A/B。</summary>
 	partial void CollectAlmanacStaticCdC(string charName, string saveKey,
+		System.Collections.Generic.List<(string Text, Color Color, double Total)> lines);
+
+	/// <summary>图鉴静态 CD 的 **D批实现点**（ZombieCdD.cs，0.34.0新增僵尸），语义同 A/B/C。</summary>
+	partial void CollectAlmanacStaticCdD(string charName, string saveKey,
 		System.Collections.Generic.List<(string Text, Color Color, double Total)> lines);
 
 	/// <summary>
@@ -3777,6 +3792,8 @@ public void Initialize(XWModRuntimeContext context)
 			catch (Exception ex) { WarnOnceZombie(ref _zbBFaultReported, "B", ex); }
 			try { CollectZombieCdLinesC(cm, character, charName, lines); }
 			catch (Exception ex) { WarnOnceZombie(ref _zbCFaultReported, "C", ex); }
+			try { CollectZombieCdLinesD(cm, character, charName, lines); }
+			catch (Exception ex) { WarnOnceZombie(ref _zbDFaultReported, "D", ex); }
 		}
 		catch { }
 	}
@@ -4059,6 +4076,8 @@ public void Initialize(XWModRuntimeContext context)
 				catch (Exception ex) { WarnOnceZombie(ref _zbStaticBFault, "图鉴静态B", ex); }
 				try { CollectAlmanacStaticCdC(charName, saveKey, lines); }
 				catch (Exception ex) { WarnOnceZombie(ref _zbStaticCFault, "图鉴静态C", ex); }
+				try { CollectAlmanacStaticCdD(charName, saveKey, lines); }
+				catch (Exception ex) { WarnOnceZombie(ref _zbStaticDFault, "图鉴静态D", ex); }
 			}
 			else
 			{
