@@ -2444,7 +2444,11 @@ public void Initialize(XWModRuntimeContext context)
 		try
 		{
 			ProduceComponent pc = cm.GetRuntime<ProduceComponent>(ProduceInstanceId);
-			if (pc != null && _fProdTimer != null && !chargeHandled && !IsHealthProduceComponent(pc))
+			// ★ v1.30.1：组件未激活（定义里 `InitiallyAlive=false`，如棱镜向日葵）时，
+			//   组件级 PhysicsProcess 直接被 `base.Alive` 拦掉 ⇒ timer 永不推进，
+			//   "间隔 − timer" 是假倒计时（会永久卡在 3~6s）。与图鉴预览角色的同类修正同口径：不显示。
+			if (pc != null && _fProdTimer != null && !chargeHandled && !IsHealthProduceComponent(pc)
+				&& pc.Alive)
 			{
 				double interval = 0;
 				if (_fProdEffInterval != null && _fProdEffInterval.GetValue(pc) != null)
@@ -4006,7 +4010,14 @@ public void Initialize(XWModRuntimeContext context)
 		try
 		{
 			if (panel == null || !GodotObject.IsInstanceValid(panel)) { return; }
+			// ★ v1.30.1：先找**直接子节点**（首次/关闭后），再递归找（v1.30.1 起标签会被放进
+			//   正文 VBox，`GetNodeOrNull` 只查直接子节点 ⇒ 之前每 30 帧新建一个，导致图鉴里
+			//   出现多条重复的「满CD」行）。
 			Label lbl = panel.GetNodeOrNull<Label>(AlmanacCdLabelName);
+			if (lbl == null || !GodotObject.IsInstanceValid(lbl))
+			{
+				lbl = panel.FindChild(AlmanacCdLabelName, true, false) as Label;
+			}
 
 			if (!_enabled || !_showAlmanacCd)
 			{
@@ -4029,23 +4040,138 @@ public void Initialize(XWModRuntimeContext context)
 				lbl.MouseFilter = Control.MouseFilterEnum.Ignore;
 				lbl.HorizontalAlignment = HorizontalAlignment.Center;
 				lbl.VerticalAlignment = VerticalAlignment.Center;
-				lbl.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+				// ★ v1.30.1：**禁止自动换行**。此前用 WordSmart + 锚点 BottomWide，
+				//   而 InformationPanel 自身 size=(0,0)（内容子节点各自绝对定位），
+				//   锚点算出来的宽度 = -24 被压成 1 个字符宽 ⇒ 文字每字一行竖排（玩家截图）。
+				//   改为「TopLeft 锚点 + 每帧按背景 PanelTexture 的 rect 手动摆位」。
+				lbl.AutowrapMode = TextServer.AutowrapMode.Off;
 				lbl.AddThemeFontSizeOverride("font_size", 13);
 				lbl.AddThemeConstantOverride("outline_size", 6);
 				lbl.AddThemeColorOverride("font_outline_color", new Color(0f, 0f, 0f, 1f));
 				lbl.AddThemeColorOverride("font_color", new Color(0.35f, 1f, 0.42f, 1f));
 				panel.AddChild(lbl);
-				// 贴在面板底部按钮区上方（面板底部是标签页按钮，避开它们）
-				lbl.SetAnchorsPreset(Control.LayoutPreset.BottomWide);
-				lbl.OffsetLeft = 12f;
-				lbl.OffsetRight = -12f;
-				lbl.OffsetTop = -78f;
-				lbl.OffsetBottom = -44f;
+				lbl.SetAnchorsPreset(Control.LayoutPreset.TopLeft);
 			}
-			lbl.Text = AlmanacCdPrefix + text;
+
+			// ★ v1.30.1：优先把 CD 行**插进图鉴正文的 VBox 里**（作为第一行，随正文排版，
+			//   不遮挡「特点/图鉴故事」，也不会与底部「花费/冷却时间」重叠）。
+			//   只有拿不到 VBox（异常面板）时才退回"按背景纹理绝对定位"的叠层方案。
+			VBoxContainer flow = panel.GetNodeOrNull<VBoxContainer>("InformationNode/ScrollContainer/VBoxContainer");
+			if (flow == null || !GodotObject.IsInstanceValid(flow))
+			{
+				flow = FindAlmanacFlowBox(panel);
+			}
+			if (flow != null && GodotObject.IsInstanceValid(flow))
+			{
+				try
+				{
+					if (lbl.GetParent() != flow)
+					{
+						Node oldParent = lbl.GetParent();
+						if (oldParent != null && GodotObject.IsInstanceValid(oldParent)) { oldParent.RemoveChild(lbl); }
+						flow.AddChild(lbl);
+						flow.MoveChild(lbl, 0);
+					}
+				}
+				catch { }
+				lbl.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+				lbl.ClipText = false;
+				lbl.TextOverrunBehavior = TextServer.OverrunBehavior.NoTrimming;
+				lbl.HorizontalAlignment = HorizontalAlignment.Left;
+				lbl.VerticalAlignment = VerticalAlignment.Center;
+				lbl.CustomMinimumSize = Vector2.Zero;
+				lbl.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+				lbl.AddThemeFontSizeOverride("font_size", 13);
+				lbl.Text = AlmanacCdPrefix + text;
+				lbl.Visible = true;
+				return;
+			}
+
+			// ★ v1.30.1：按面板的**背景纹理**取真实可视区域（面板本体 size=0）。
+			Control bg = FindAlmanacPanelBackground(panel);
+			if (bg == null || !GodotObject.IsInstanceValid(bg) || bg.Size.X < 80f || bg.Size.Y < 120f)
+			{
+				lbl.Visible = false;   // 面板还没布局好 ⇒ 下帧再摆，绝不按 0 宽度硬排
+				return;
+			}
+			string full = AlmanacCdPrefix + text;
+
+			// 字号自适应：宽面板用 13，文本过长时逐级缩到 10，保证单行不溢出
+			int fontSize = 13;
+			try
+			{
+				Font f = lbl.GetThemeFont("font");
+				if (f != null)
+				{
+					float avail = bg.Size.X - 28f;
+					while (fontSize > 10)
+					{
+						float w = f.GetStringSize(full, HorizontalAlignment.Left, -1, fontSize).X;
+						if (w <= avail) { break; }
+						fontSize--;
+					}
+				}
+			}
+			catch { }
+			lbl.AddThemeFontSizeOverride("font_size", fontSize);
+			lbl.Text = full;
+			lbl.Size = new Vector2(bg.Size.X - 24f, 34f);
+			lbl.GlobalPosition = new Vector2(bg.GlobalPosition.X + 12f, bg.GlobalPosition.Y + bg.Size.Y - 86f);
 			lbl.Visible = true;
 		}
 		catch { }
+	}
+
+	/// <summary>兜底：在面板里找第一个**可见 VBoxContainer**（图鉴正文的流式容器）当 CD 行容器。</summary>
+	private static VBoxContainer FindAlmanacFlowBox(Node panel)
+	{
+		try
+		{
+			Godot.Collections.Array<Node> kids = panel.GetChildren();
+			for (int i = 0; i < kids.Count; i++)
+			{
+				Node k = kids[i];
+				if (k is VBoxContainer vb && GodotObject.IsInstanceValid(vb) && vb.IsVisibleInTree())
+				{
+					return vb;
+				}
+				if (k != null && GodotObject.IsInstanceValid(k))
+				{
+					VBoxContainer deep = FindAlmanacFlowBox(k);
+					if (deep != null) { return deep; }
+				}
+			}
+		}
+		catch { }
+		return null;
+	}
+
+	/// <summary>
+	/// 图鉴面板的**真实可视背景**：`InformationPanel` 本体 size=(0,0)，但它的
+	/// `PanelTexture`（面板底图）有真实 rect。依次尝试 PanelTexture / GroundTexture，
+	/// 再退化为「任意一个尺寸够大的 TextureRect 子节点」。
+	/// </summary>
+	private static Control FindAlmanacPanelBackground(Control panel)
+	{
+		try
+		{
+			Control byName = panel.GetNodeOrNull<Control>("PanelTexture");
+			if (byName != null && GodotObject.IsInstanceValid(byName) && byName.Size.X > 80f && byName.Size.Y > 120f)
+			{
+				return byName;
+			}
+			Godot.Collections.Array<Node> kids = panel.GetChildren();
+			for (int i = 0; i < kids.Count; i++)
+			{
+				if (kids[i] is TextureRect tr && GodotObject.IsInstanceValid(tr)
+					&& tr.Size.X > 80f && tr.Size.Y > 120f)
+				{
+					return tr;
+				}
+			}
+		}
+		catch { }
+		return null;
 	}
 
 	/// <summary>
