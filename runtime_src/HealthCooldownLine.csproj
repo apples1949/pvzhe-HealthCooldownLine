@@ -11,7 +11,7 @@
   -->
 
   <PropertyGroup>
-    <TargetFramework>net9.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <!-- ★ v1.15.6：程序集**身份名**改为唯一名，避免与其他 Mod 的 "ModAssembly" 程序集冲突
          （CLR 按"程序集身份"识别，两个 Mod 各自的 DLL 都叫 ModAssembly.dll 时可能撞车）。
          打包环节会把产物**改名为 ModAssembly.dll** 放进包内 Runtime/——因为 mod.json 的
@@ -28,9 +28,9 @@
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
-    <Version>1.30.1</Version>
-    <AssemblyVersion>1.30.1.0</AssemblyVersion>
-    <FileVersion>1.30.1.0</FileVersion>
+    <Version>1.31.0</Version>
+    <AssemblyVersion>1.31.0.0</AssemblyVersion>
+    <FileVersion>1.31.0.0</FileVersion>
     <!--
       游戏程序集是 net9.0，本工程 target net8.0（本机 SDK 版本）⇒ 引用其传递依赖时
       会报一屏 MSB3277「版本冲突」警告。它们不影响产物，但会让构建日志膨胀、

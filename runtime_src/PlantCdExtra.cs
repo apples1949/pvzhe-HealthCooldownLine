@@ -184,7 +184,7 @@ public sealed partial class HealthCooldownLineEntry
 		int produceNum = -1;
 		try
 		{
-			ProduceComponent pc = cm.GetRuntime<ProduceComponent>(ProduceInstanceId);
+			ProduceComponent pc = GetRuntimeSafe<ProduceComponent>(cm, ProduceInstanceId);
 			if (pc != null) { produceNum = pc.num; }
 		}
 		catch { produceNum = -1; }

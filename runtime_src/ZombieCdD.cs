@@ -2,6 +2,13 @@
 //  ZombieCdD.cs —— 0.34.0 新增 6 只僵尸的专属 CD / 数值显示（partial class 的一部分）
 //
 //  所属：mods\HealthCooldownLine（v1.30.0 起）
+//  ★ v1.31.0（2026-12-20，适配 0.35.0.0）：D 批同时承载 0.35 新增僵尸的分支与静态行：
+//     · 熔岩伽刚特尔 ZombieGargantuarLava：私有字段 `_coolingRemaining`（>0 冷却形态）→「冷却 X.Xs」/15.0s；
+//     · 岩浆怪小鬼僵尸 ZombieImpMG：私有字段 `_growthTime`（0→8.0s 长大一档）+ `_stage`（<Large 才计时）→「长大 X.Xs」/8.0s；
+//     · 僵尸红孩儿 ZombieBossHong：`_action=="Idle"` 时读 `_idleTime` →「技能 X.Xs」/10.0s（下一次行动倒计时；
+//       `_missileTime` 1.5s 属连续射速、`_teleportTime` 4~7s 随机换行不做行，见 impl-hcl.md）。
+//     · 绿色路障僵尸 ZombieNormalConeGreen 复用 ZombieNormal，仅通用血量/护具，无专属计时行；
+//     · 熔岩车僵尸 ZombieFireZamboni 无秒级计时字段，按 D 批口径不硬凑。
 //  背景：0.34.0 新增 6 只僵尸（清单来源 = `Asset\Config\Save\TowerDefensePacketInit.json`
 //        0.33→0.34 键差集）：ZombieNormalPeashooterZ / ZombieNormalSunflowerZ /
 //        ZombieNormalWallnutZ / ZombiePolestrikerFireSnowPeaG / ZombieZamboniFB / ZombieZamboniSR。
@@ -75,7 +82,97 @@ public sealed partial class HealthCooldownLineEntry
 		}
 		catch { }
 
-		// ── 其余 5 只：见文件头结论（3 只走通用通道、2 只不可显示）──
+		// ── 0.34 其余 5 只：见文件头结论（3 只走通用通道、2 只不可显示）──
+
+		// ════════════════════════════════════════════════════════════════
+		// ② 0.35 新增：熔岩伽刚特尔 ZombieGargantuarLava → TowerDefenseZombieGargantuarLava
+		//    机制：岩浆形态 `_coolingRemaining<=0`；受 Frozen/Frost buff 或 Blover 风时 EnterCooling()
+		//          置 `_coolingRemaining = CoolingSeconds = 15.0`（并加 1000 护盾），BatchUpdate 逐帧递减；
+		//          归零自动回到岩浆形态（TimeScaleMultiplier 1.5→1.0）。
+		//    证据（unpack\Asset\Anime\Character\Zombie\Chapter11\GargantuarLava\Scene\
+		//          TowerDefenseZombieGargantuarLava.cs）：L236 CoolingSeconds=15.0、L251 字段、L296-305
+		//          EnterCooling、L322-332 BatchUpdate 递减。字段私有 double，只能反射读取。
+		//    名字用类名/charName 双判：类 TowerDefenseZombieGargantuarLava、config.name ZombieGargantuarLava。
+		// ════════════════════════════════════════════════════════════════
+		try
+		{
+			if (AClassIs(character, charName, "ZombieGargantuarLava"))
+			{
+				FieldInfo fCool = ZombieField(character.GetType(), "_coolingRemaining");
+				if (fCool != null && lines.Count < MaxTotalLines)
+				{
+					const double total = 15.0;
+					double rem = ZombieNum(character, fCool, 0.0);
+					if (ZombieCdDisplayable(rem, total))
+					{
+						AddTimer(lines, "冷却 " + rem.ToString("0.0") + "s", BusyColor, total);
+					}
+				}
+			}
+		}
+		catch { }
+
+		// ════════════════════════════════════════════════════════════════
+		// ③ 0.35 新增：岩浆怪小鬼僵尸 ZombieImpMG → TowerDefenseZombieImpMG
+		//    机制：`_growthTime` 在 BatchUpdate 里累加 delta*GetTimerTimeScale()，条件 `_stage != Large`
+		//          且 `IsInsidePlantingArea`；每满 GrowSeconds=8.0 进一档（Small=0/Medium=1/Large=2），
+		//          上限档不再计时。初始 Medium（只长一次到 Large）；GargantuarLava 锤击/分裂可生 Small（可长两档）。
+		//    证据（...\Chapter11\ImpMG\Scene\TowerDefenseZombieImpMG.cs）：L453 GrowSeconds=8.0、L465 _stage=Medium、
+		//          L467 _growthTime、L637-661 累加与进位。字段私有 double + 私有枚举，按名字反射。
+		// ════════════════════════════════════════════════════════════════
+		try
+		{
+			if (AClassIs(character, charName, "ZombieImpMG"))
+			{
+				FieldInfo fGrow = ZombieField(character.GetType(), "_growthTime");
+				FieldInfo fStage = ZombieField(character.GetType(), "_stage");
+				if (fGrow != null && fStage != null && lines.Count < MaxTotalLines)
+				{
+					const double total = 8.0;
+					double stage = ZombieNum(character, fStage, 2.0);
+					double elapsed = ZombieNum(character, fGrow, 0.0);
+					double rem = total - elapsed;
+					if (stage < 2.0 && ZombieCdDisplayable(rem, total))
+					{
+						AddTimer(lines, "长大 " + rem.ToString("0.0") + "s", BusyColor, total);
+					}
+				}
+			}
+		}
+		catch { }
+
+		// ════════════════════════════════════════════════════════════════
+		// ④ 0.35 新增：僵尸红孩儿 ZombieBossHong → TowerDefenseZombieBossHong
+		//    机制（只取最稳的一条）：`_action=="Idle"` 期间 `_idleTime` 累加，满 IdleDuration=10.0 时
+		//          清零并切换为 Spin（旋转火尖枪）/ ChargeA·ChargeBA（三昧真火蓄力）；瞬移(TpUp/TpDown)也是
+		//          Idle 中触发，但 `_idleTime` 仍继续累加 ⇒ 用它显示「下一次行动/技能 X.Xs」。
+		//    证据（...\Zombie\Boss\BossHong\Scene\TowerDefenseZombieBossHong.cs）：L715 IdleDuration=10.0、
+		//          L738 _action、L746 _idleTime、L880-949 AdvanceIdle/SetAction。
+		//    ⚠️ `_missileTime`(1.5s) 是常态连射节奏、`_teleportTime`(4~7s 随机) 只在 Idle 中为换行倒计时，
+		//       按 v1.27.0 口径不把连续射速/随机短计时硬塞进血条；只报 10s 的技能周期一行。
+		// ════════════════════════════════════════════════════════════════
+		try
+		{
+			if (AClassIs(character, charName, "ZombieBossHong"))
+			{
+				FieldInfo fAction = ZombieField(character.GetType(), "_action");
+				FieldInfo fIdle = ZombieField(character.GetType(), "_idleTime");
+				if (fAction != null && fIdle != null && lines.Count < MaxTotalLines)
+				{
+					string act = (fAction.GetValue(character) as string) ?? "";
+					if (act == "Idle")
+					{
+						const double total = 10.0;
+						double rem = total - ZombieNum(character, fIdle, 0.0);
+						if (ZombieCdDisplayable(rem, total))
+						{
+							AddTimer(lines, "技能 " + rem.ToString("0.0") + "s", BusyColor, total);
+						}
+					}
+				}
+			}
+		}
+		catch { }
 	}
 
 	/// <summary>
@@ -120,7 +217,30 @@ public sealed partial class HealthCooldownLineEntry
 				return;
 			}
 
-			// 其余 2 只（PolestrikerFireSnowPeaG / ZamboniSR）：无秒级计时，不写。
+			// ── 0.35 新增 ──
+			// 熔岩伽刚特尔：受冰冻/芭蕉三叶草后冷却 15.0s（TowerDefenseZombieGargantuarLava.cs:236 CoolingSeconds=15.0；
+			// ⚠️ 图鉴文案写“30秒/500护盾”，源码实值 15.0s / CoolingShield=1000.0，以代码为准）
+			if (DStaticIs(charName, saveKey, "ZombieGargantuarLava"))
+			{
+				AddLine(lines, "冷却 15.0s", ReadyColor);
+				return;
+			}
+
+			// 岩浆怪小鬼僵尸：每 8.0s 长大一档（TowerDefenseZombieImpMG.cs:453 GrowSeconds=8.0，初始 Medium 只再长一次）
+			if (DStaticIs(charName, saveKey, "ZombieImpMG"))
+			{
+				AddLine(lines, "长大 8.0s", ReadyColor);
+				return;
+			}
+
+			// 僵尸红孩儿：Idle 10.0s 后选择下一次行动（TowerDefenseZombieBossHong.cs:715 IdleDuration=10.0）
+			if (DStaticIs(charName, saveKey, "ZombieBossHong"))
+			{
+				AddLine(lines, "技能 10.0s", ReadyColor);
+				return;
+			}
+
+			// 其余 0.34 两只（PolestrikerFireSnowPeaG / ZamboniSR）与 0.35 的绿色路障/熔岩车：无秒级计时，不写。
 		}
 		catch { }
 	}

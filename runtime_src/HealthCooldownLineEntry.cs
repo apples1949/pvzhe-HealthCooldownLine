@@ -421,27 +421,29 @@ public sealed partial class HealthCooldownLineEntry : IXWModRuntimeEntry
 				try
 				{
 					HurtComponent hc16 = FindComponentOfType<HurtComponent>(cmH);
-					object inst16 = (hc16 != null && _fDamageInstance != null)
-						? _fDamageInstance.GetValue(hc16) : null;
+					object inst16 = (hc16 != null)
+						? ReadMember(hc16, _fDamageInstance, "_damageInstance") : null;
 					if (inst16 != null)
 					{
-						const System.Reflection.BindingFlags BF16 = System.Reflection.BindingFlags.Instance
-							| System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
-						FieldInfo fcbc = inst16.GetType().GetField("canBeCollection", BF16);
-						FieldInfo finv = inst16.GetType().GetField("invincible", BF16);
-						FieldInfo fhol = inst16.GetType().GetField("hologram", BF16);
-						if (fcbc != null && finv != null && fhol != null)
+						// 0.35 兼容：canBeCollection/invincible 在 0.34 与 0.35 都是**属性**（hologram 仍是字段）；
+						// 旧代码用 GetField 对属性恒 null ⇒ 本段判定从未生效。改为 TryGetMemberValue（先属性后字段）。
+						object cbcObj, invObj, holObj;
+						bool hasCbc = TryGetMemberValue(inst16, "canBeCollection", out cbcObj);
+						bool hasInv = TryGetMemberValue(inst16, "invincible", out invObj);
+						bool hasHol = TryGetMemberValue(inst16, "hologram", out holObj);
+						if (hasCbc || hasInv || hasHol)
 						{
-							bool cbc = (fcbc.GetValue(inst16) is bool v1) && v1;
-							bool inv = (finv.GetValue(inst16) is bool v2) && v2;
-							bool hol = (fhol.GetValue(inst16) is bool v3) && v3;
+							bool cbc = (cbcObj is bool v1) && v1;
+							bool inv = (invObj is bool v2) && v2;
+							bool hol = (holObj is bool v3) && v3;
 							// ★ v1.15.7：**去掉 `invincible` 条件**——实测"蜘蛛网类"（BungiTargetSP）
 							//   `invincible=True` 但仍需要有血量显示（游戏的"无敌"多指"不可被普通攻击
 							//   打死"，并不代表"没有血量"）。改为：可选中 && 非幻象。
 							//   （普通墓碑靠 hitBox=False 拦、科技地砖靠 canBeCollection=False 拦。）
-							instOk = cbc && !hol;
-							dbgInst = " canBeCollection=" + cbc + " invincible=" + inv
-								+ "(不参与判定) hologram=" + hol;
+							instOk = (!hasCbc || cbc) && (!hasHol || !hol);
+							dbgInst = " canBeCollection=" + (hasCbc ? cbc.ToString() : "?")
+								+ " invincible=" + (hasInv ? inv.ToString() : "?")
+								+ "(不参与判定) hologram=" + (hasHol ? hol.ToString() : "?");
 						}
 					}
 				}
@@ -469,19 +471,19 @@ public sealed partial class HealthCooldownLineEntry : IXWModRuntimeEntry
 			try
 			{
 				HurtComponent hcH = FindComponentOfType<HurtComponent>(cmH);
-				if (hcH != null && _fDamageInstance != null)
+				if (hcH != null)
 				{
-					object inst = _fDamageInstance.GetValue(hcH);
+					// 0.35 兼容：_damageInstance 仍是私有字段；若未来改属性 ReadMember 可自动回退。
+					object inst = ReadMember(hcH, _fDamageInstance, "_damageInstance");
 					if (inst != null)
 					{
-						const System.Reflection.BindingFlags BF2 = System.Reflection.BindingFlags.Instance
-							| System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
-						FieldInfo fHp = inst.GetType().GetField("hitpoints", BF2);
-						FieldInfo fHpB = inst.GetType().GetField("hitpointsBase", BF2);
-						double hp = (fHp != null && fHp.GetValue(inst) != null)
-							? Convert.ToDouble(fHp.GetValue(inst)) : 0.0;
-						double hpMax = (fHpB != null && fHpB.GetValue(inst) != null)
-							? Convert.ToDouble(fHpB.GetValue(inst)) : 0.0;
+						// ★ 0.35 关键修复：TowerDefenseCharacterInstance.hitpoints 由 public 字段 → public 属性
+						//   （旧 GetField("hitpoints") 在 0.35 恒 null ⇒ 障碍物/墓碑/科技地砖血量全空）。
+						//   hutpointsBase 仍是字段但改用 GetMemberValue（属性/字段双兼容）。
+						object hpObj = GetMemberValue(inst, "hitpoints");
+						object hpMaxObj = GetMemberValue(inst, "hitpointsBase");
+						double hp = (hpObj != null) ? Convert.ToDouble(hpObj) : 0.0;
+						double hpMax = (hpMaxObj != null) ? Convert.ToDouble(hpMaxObj) : 0.0;
 						dbgHurt = " hurt=" + hp.ToString("0") + "/" + hpMax.ToString("0");
 						if (hpMax > 0.0)
 						{
@@ -1950,7 +1952,7 @@ public void Initialize(XWModRuntimeContext context)
 		//   旧版"命中即独占返回"会吞掉后面的消化/计时器等行）
 		try
 		{
-			CannonComponent cannon = cm.GetRuntime<CannonComponent>(CannonInstanceId);
+			CannonComponent cannon = GetRuntimeSafe<CannonComponent>(cm, CannonInstanceId);
 			if (CatOn(0) && cannon != null && lines.Count < MaxTotalLines)
 			{
 				double remain;
@@ -1983,7 +1985,7 @@ public void Initialize(XWModRuntimeContext context)
 		// 遍历正在运行的项，每项一行（按剩余升序、最多 MaxTimerLines 行）。
 		try
 		{
-			CharacterTimerComponent t = cm.GetRuntime<CharacterTimerComponent>(TimerInstanceId);
+			CharacterTimerComponent t = GetRuntimeSafe<CharacterTimerComponent>(cm, TimerInstanceId);
 			if (t != null)
 			{
 				object runObj = _fTimerRun != null ? _fTimerRun.GetValue(t) : null;
@@ -2075,7 +2077,7 @@ public void Initialize(XWModRuntimeContext context)
 		// ②.5 咀嚼（ChomperComponent，大嘴花系：普通/僵尸/蒜香/花盆/尖刺/爆破/鲨鱼都挂它）
 		try
 		{
-			ChomperComponent ch = cm.GetRuntime<ChomperComponent>(ChomperInstanceId);
+			ChomperComponent ch = GetRuntimeSafe<ChomperComponent>(cm, ChomperInstanceId);
 			if (ch != null && _fChompChew != null)
 			{
 				bool chewing = (_fChompChew.GetValue(ch) is bool cb2) && cb2;
@@ -2117,7 +2119,7 @@ public void Initialize(XWModRuntimeContext context)
 		//   timer 从 0 递增（同 dieDownTimer/chewTimer 家族）⇒ 本阶段剩余 = growUpTime[reach] − timer。
 		try
 		{
-			GrowUpComponent gu = cm.GetRuntime<GrowUpComponent>(GrowUpInstanceId);
+			GrowUpComponent gu = GetRuntimeSafe<GrowUpComponent>(cm, GrowUpInstanceId);
 			if (gu != null && _fGrowTimer != null && _fGrowTimes != null)
 			{
 				int reach = 0;
@@ -2230,7 +2232,7 @@ public void Initialize(XWModRuntimeContext context)
 		try
 		{
 			PeriodicAreaEventComponent pa
-				= cm.GetRuntime<PeriodicAreaEventComponent>(PeriodicInstanceId);
+				= GetRuntimeSafe<PeriodicAreaEventComponent>(cm, PeriodicInstanceId);
 			if (pa != null && _fPerStaticTime != null && _fPerTimer != null)
 			{
 				double st = (_fPerStaticTime.GetValue(pa) != null)
@@ -2257,7 +2259,7 @@ public void Initialize(XWModRuntimeContext context)
 		//   只在「吸到了目标护甲正在消化」期间显示（_breakDownArmor 非 null 或计时已走）。
 		try
 		{
-			MagnetComponent mg = cm.GetRuntime<MagnetComponent>(MagnetInstanceId);
+			MagnetComponent mg = GetRuntimeSafe<MagnetComponent>(cm, MagnetInstanceId);
 			if (mg != null && _fMagBreakTotal != null && _fMagBreakTimer != null)
 			{
 				double bt = (_fMagBreakTotal.GetValue(mg) != null)
@@ -2347,7 +2349,7 @@ public void Initialize(XWModRuntimeContext context)
 					? Convert.ToInt32(fLevel.GetValue(character)) : 0;
 				int lvMax = (fMaxLevel != null && fMaxLevel.GetValue(character) != null)
 					? Convert.ToInt32(fMaxLevel.GetValue(character)) : 0;
-				ProduceComponent pcC = cm.GetRuntime<ProduceComponent>(ProduceInstanceId);
+				ProduceComponent pcC = GetRuntimeSafe<ProduceComponent>(cm, ProduceInstanceId);
 				double tC = 0.0;
 				if (pcC != null && _fProdTimer != null && _fProdTimer.GetValue(pcC) != null)
 				{
@@ -2443,7 +2445,7 @@ public void Initialize(XWModRuntimeContext context)
 		//   ⚠️ 按用户要求**不加开关**（这是"不生产就不该显示时间"的语义修正，不是偏好）。
 		try
 		{
-			ProduceComponent pc = cm.GetRuntime<ProduceComponent>(ProduceInstanceId);
+			ProduceComponent pc = GetRuntimeSafe<ProduceComponent>(cm, ProduceInstanceId);
 			// ★ v1.30.1：组件未激活（定义里 `InitiallyAlive=false`，如棱镜向日葵）时，
 			//   组件级 PhysicsProcess 直接被 `base.Alive` 拦掉 ⇒ timer 永不推进，
 			//   "间隔 − timer" 是假倒计时（会永久卡在 3~6s）。与图鉴预览角色的同类修正同口径：不显示。
@@ -2467,10 +2469,9 @@ public void Initialize(XWModRuntimeContext context)
 				string label = "阳光";
 				try
 				{
-					if (_fProdType != null)
-					{
-						prodTypeStr = (_fProdType.GetValue(pc) as string) ?? "";
-					}
+					// 0.35 兼容：produceType 是自动属性（旧代码只反射 <produceType>k__BackingField）；
+					// ReadMember 优先缓存字段，取不到则走公开属性 getter。
+					prodTypeStr = (ReadMember(pc, _fProdType, "produceType") as string) ?? "";
 					if (prodTypeStr.IndexOf("Brain", StringComparison.OrdinalIgnoreCase) >= 0)
 					{
 						label = "脑光";     // 0.34：僵尸向日葵等的 BrainSun
@@ -2512,7 +2513,7 @@ public void Initialize(XWModRuntimeContext context)
 		// ⇒ 本分支专读这个 runtime 组件：显示「魅惑阳光 X.Xs」。
 		try
 		{
-			ProduceComponent pcH = cm.GetRuntime<ProduceComponent>("buff.hypnoses.produce");
+			ProduceComponent pcH = GetRuntimeSafe<ProduceComponent>(cm, "buff.hypnoses.produce");
 			if (pcH != null && _fProdTimer != null && _fProdTimer.GetValue(pcH) != null)
 			{
 				double intervalH = 0;
@@ -2529,7 +2530,7 @@ public void Initialize(XWModRuntimeContext context)
 				double remH = intervalH - tH;
 				if (remH < 0) { remH = 0; }
 				string prodH = "";
-				try { prodH = (_fProdType != null) ? ((_fProdType.GetValue(pcH) as string) ?? "") : ""; } catch { }
+				try { prodH = (ReadMember(pcH, _fProdType, "produceType") as string) ?? ""; } catch { }
 				string labelH = prodH.IndexOf("Brain", StringComparison.OrdinalIgnoreCase) >= 0 ? "魅惑阳光" : "魅惑阳光";
 				if (intervalH > 0 && _prodReported.Add("HYP|" + (charName ?? "?")))
 				{
@@ -2654,7 +2655,7 @@ public void Initialize(XWModRuntimeContext context)
 		{
 			if (_fProdHpNext != null && _fProdHpNextInterval != null)
 			{
-				ProduceComponent pcIzm = cm.GetRuntime<ProduceComponent>(ProduceInstanceId);
+				ProduceComponent pcIzm = GetRuntimeSafe<ProduceComponent>(cm, ProduceInstanceId);
 				if (pcIzm != null && IsHealthProduceComponent(pcIzm))
 				{
 					object hpNextObj = _fProdHpNext.GetValue(pcIzm);
@@ -2733,8 +2734,7 @@ public void Initialize(XWModRuntimeContext context)
 							string prodLabel = "产出";
 							try
 							{
-								string pt = (_fProdType != null)
-									? ((_fProdType.GetValue(pcIzm) as string) ?? "") : "";
+								string pt = (ReadMember(pcIzm, _fProdType, "produceType") as string) ?? "";
 								if (pt.IndexOf("Brain", StringComparison.OrdinalIgnoreCase) >= 0)
 								{
 									prodLabel = "脑光";
@@ -2961,7 +2961,7 @@ public void Initialize(XWModRuntimeContext context)
 		// ③ 土豆雷准备出土
 		try
 		{
-			PotatoComponent potato = cm.GetRuntime<PotatoComponent>(PotatoInstanceId);
+			PotatoComponent potato = GetRuntimeSafe<PotatoComponent>(cm, PotatoInstanceId);
 			if (potato != null && _fPotatoRun != null)
 			{
 				object run = _fPotatoRun.GetValue(potato);
@@ -2994,11 +2994,12 @@ public void Initialize(XWModRuntimeContext context)
 		//   没有 maxHitNum 配置（默认 0）——不筛会产生一排"剩余 0 发"噪音。
 		try
 		{
-			BowlingComponent bowl = cm.GetRuntime<BowlingComponent>(BowlingInstanceId);
-			if (CatOn(7) && bowl != null && _fBowlHit != null && _fBowlMax != null && lines.Count < MaxTotalLines)
+			BowlingComponent bowl = GetRuntimeSafe<BowlingComponent>(cm, BowlingInstanceId);
+			if (CatOn(7) && bowl != null && lines.Count < MaxTotalLines)
 			{
-				object hit = _fBowlHit.GetValue(bowl);
-				object max = _fBowlMax.GetValue(bowl);
+				// 0.35 兼容：hitNum/maxHitNum 仍是字段，ReadMember 同时支持属性回退
+				object hit = ReadMember(bowl, _fBowlHit, "hitNum");
+				object max = ReadMember(bowl, _fBowlMax, "maxHitNum");
 				if (hit != null && max != null)
 				{
 					int maxLeft = Convert.ToInt32(max);
@@ -3025,7 +3026,7 @@ public void Initialize(XWModRuntimeContext context)
 		// ⑤ 投石车剩弹
 		try
 		{
-			CatapultComponent cat = cm.GetRuntime<CatapultComponent>(CatapultInstanceId);
+			CatapultComponent cat = GetRuntimeSafe<CatapultComponent>(cm, CatapultInstanceId);
 			if (CatOn(7) && cat != null && _fCatCur != null && _fCatMax != null && lines.Count < MaxTotalLines)
 			{
 				object cur = _fCatCur.GetValue(cat);
@@ -3097,7 +3098,7 @@ public void Initialize(XWModRuntimeContext context)
 		//   TanglekelpH/PlanternTanglekelp/InsaniKelp/僵尸 Snorkle）
 		try
 		{
-			TanglekelpComponent tk = cm.GetRuntime<TanglekelpComponent>(TanglekelpInstanceId);
+			TanglekelpComponent tk = GetRuntimeSafe<TanglekelpComponent>(cm, TanglekelpInstanceId);
 			if (EnableGrabLine && CatOn(7) && tk != null && _fTkCur != null && _fTkMax != null
 				&& lines.Count < MaxTotalLines)
 			{
@@ -3126,7 +3127,7 @@ public void Initialize(XWModRuntimeContext context)
 		//   ⇒ 剩余 = consumeDuration − (now − startedAtMsec)/1000
 		try
 		{
-			GravebusterComponent gb = cm.GetRuntime<GravebusterComponent>(GravebusterInstanceId);
+			GravebusterComponent gb = GetRuntimeSafe<GravebusterComponent>(cm, GravebusterInstanceId);
 			if (gb != null && _fGraveDur != null && _fGraveRun != null && _fGraveStart != null)
 			{
 				bool gbRun = (_fGraveRun.GetValue(gb) is bool gbB) && gbB;
@@ -3315,12 +3316,13 @@ public void Initialize(XWModRuntimeContext context)
 			try
 			{
 				AttackComponent ac2 = FindComponentOfType<AttackComponent>(cm);
-				if (ac2 != null && _fAtkIntervalBase != null && _fAtkInterval != null)
+				if (ac2 != null)
 				{
-					double b0 = (_fAtkIntervalBase.GetValue(ac2) != null)
-						? Convert.ToDouble(_fAtkIntervalBase.GetValue(ac2)) : 0.0;
-					double c0 = (_fAtkInterval.GetValue(ac2) != null)
-						? Convert.ToDouble(_fAtkInterval.GetValue(ac2)) : 0.0;
+					// 0.35 兼容：attackIntervalBase/attackInterval 目前仍是字段，用 ReadMember 双通道（字段+属性）读取
+					object b0Obj = ReadMember(ac2, _fAtkIntervalBase, "attackIntervalBase");
+					object c0Obj = ReadMember(ac2, _fAtkInterval, "attackInterval");
+					double b0 = (b0Obj != null) ? Convert.ToDouble(b0Obj) : 0.0;
+					double c0 = (c0Obj != null) ? Convert.ToDouble(c0Obj) : 0.0;
 					if (b0 > 0 && c0 > 0)
 					{
 						atk = b0 / c0;
@@ -3335,18 +3337,20 @@ public void Initialize(XWModRuntimeContext context)
 			try
 			{
 				FireComponent fc = FindComponentOfType<FireComponent>(cm);
-				if (fc != null && _fFireTimeScale != null)
+				if (fc != null)
 				{
-					double ts = (_fFireTimeScale.GetValue(fc) != null)
-						? Convert.ToDouble(_fFireTimeScale.GetValue(fc)) : 1.0;
-					double b1 = (_fFireIntervalBase != null && _fFireIntervalBase.GetValue(fc) != null)
-						? Convert.ToDouble(_fFireIntervalBase.GetValue(fc)) : 0.0;
-					double c1 = (_fFireInterval != null && _fFireInterval.GetValue(fc) != null)
-						? Convert.ToDouble(_fFireInterval.GetValue(fc)) : 0.0;
-					int fn = (_fFireNum != null && _fFireNum.GetValue(fc) != null)
-						? Convert.ToInt32(_fFireNum.GetValue(fc)) : 0;
-					int fcn = (_fFireCurNum != null && _fFireCurNum.GetValue(fc) != null)
-						? Convert.ToInt32(_fFireCurNum.GetValue(fc)) : 0;
+					// 0.35 兼容：FireComponent 的 timeScale/fireIntervalBase/fireInterval/fireNum/currentFireNum
+					// 目前仍是字段；统一用 ReadMember（字段优先、属性回退）避免未来改属性时静默失效。
+					object tsObj = ReadMember(fc, _fFireTimeScale, "timeScale");
+					object b1Obj = ReadMember(fc, _fFireIntervalBase, "fireIntervalBase");
+					object c1Obj = ReadMember(fc, _fFireInterval, "fireInterval");
+					object fnObj = ReadMember(fc, _fFireNum, "fireNum");
+					object fcnObj = ReadMember(fc, _fFireCurNum, "currentFireNum");
+					double ts = (tsObj != null) ? Convert.ToDouble(tsObj) : 1.0;
+					double b1 = (b1Obj != null) ? Convert.ToDouble(b1Obj) : 0.0;
+					double c1 = (c1Obj != null) ? Convert.ToDouble(c1Obj) : 0.0;
+					int fn = (fnObj != null) ? Convert.ToInt32(fnObj) : 0;
+					int fcn = (fcnObj != null) ? Convert.ToInt32(fcnObj) : 0;
 					if (System.Math.Abs(ts - 1.0) > 0.0001)
 					{
 						spd = ts;
@@ -3616,7 +3620,7 @@ public void Initialize(XWModRuntimeContext context)
 			if (character.GetType().Name.Contains("InsaniKelp"))
 			{
 				CharacterTimerComponent tc2
-					= cm.GetRuntime<CharacterTimerComponent>(TimerInstanceId);
+					= GetRuntimeSafe<CharacterTimerComponent>(cm, TimerInstanceId);
 				if (tc2 != null && _fTimerRun != null && _fTimerWait != null)
 				{
 					System.Collections.IDictionary runDic2
@@ -4882,25 +4886,20 @@ public void Initialize(XWModRuntimeContext context)
 			{
 				try
 				{
-					if (_fFireInterval != null && _fFireInterval.GetValue(fcP) != null)
-					{
-						now[0] = Convert.ToDouble(_fFireInterval.GetValue(fcP));
-					}
-					if (_fFireIntervalBase != null && _fFireIntervalBase.GetValue(fcP) != null)
-					{
-						now[1] = Convert.ToDouble(_fFireIntervalBase.GetValue(fcP));
-					}
-					if (_fFireTimeScale != null && _fFireTimeScale.GetValue(fcP) != null)
-					{
-						now[2] = Convert.ToDouble(_fFireTimeScale.GetValue(fcP));
-					}
+					object v0 = ReadMember(fcP, _fFireInterval, "fireInterval");
+					object v1 = ReadMember(fcP, _fFireIntervalBase, "fireIntervalBase");
+					object v2 = ReadMember(fcP, _fFireTimeScale, "timeScale");
+					if (v0 != null) { now[0] = Convert.ToDouble(v0); }
+					if (v1 != null) { now[1] = Convert.ToDouble(v1); }
+					if (v2 != null) { now[2] = Convert.ToDouble(v2); }
 				}
 				catch { }
 			}
 			AttackComponent acP = FindComponentOfType<AttackComponent>(cmP);
-			if (acP != null && _fAtkInterval != null && _fAtkInterval.GetValue(acP) != null)
+			if (acP != null)
 			{
-				now[3] = Convert.ToDouble(_fAtkInterval.GetValue(acP));
+				object vAtk = ReadMember(acP, _fAtkInterval, "attackInterval");
+				if (vAtk != null) { now[3] = Convert.ToDouble(vAtk); }
 			}
 			AdobeAnimateSprite spP = FindSpriteOf(character);
 			if (spP != null && _fSpriteTimeScale != null && _fSpriteTimeScale.GetValue(spP) != null)
@@ -4942,40 +4941,44 @@ public void Initialize(XWModRuntimeContext context)
 			//   猫窝加速生效时，该周期应从 1.5 掉到 0.75 ⇒ 据此显示"攻速 +N%"。
 			try
 			{
-				if (fcP != null && _fFireTimer != null && _fFireTimer.GetValue(fcP) != null)
+				if (fcP != null)
 				{
-					double tNow = Convert.ToDouble(_fFireTimer.GetValue(fcP));
-					double tLast;
-					if (_catTimerLast.TryGetValue(key, out tLast))
+					object tNowObj = ReadMember(fcP, _fFireTimer, "timer");
+					if (tNowObj != null)
 					{
-						if (tNow < tLast - 0.01)   // 归零 = 刚发射完一次
+						double tNow = Convert.ToDouble(tNowObj);
+						double tLast;
+						if (_catTimerLast.TryGetValue(key, out tLast))
 						{
-							ulong nowMs = Godot.Time.GetTicksMsec();
-							ulong lastZero;
-							if (_catLastZeroMs.TryGetValue(key, out lastZero) && nowMs > lastZero)
+							if (tNow < tLast - 0.01)   // 归零 = 刚发射完一次
 							{
-								double period = (nowMs - lastZero) / 1000.0;
-								_catPeriod[key] = period;
-								double prevPeriod;
-								if (_catPeriodLast.TryGetValue(key, out prevPeriod))
+								ulong nowMs = Godot.Time.GetTicksMsec();
+								ulong lastZero;
+								if (_catLastZeroMs.TryGetValue(key, out lastZero) && nowMs > lastZero)
 								{
-								if (System.Math.Abs(period - prevPeriod) > 0.03
-									&& _catPeriodReported.Add(key + "|" + period.ToString("0.0")))
-								{
-									// v1.11.3：周期日志关闭（探针已定案"动画提速"为真实落点），数据仅内部保留
+									double period = (nowMs - lastZero) / 1000.0;
+									_catPeriod[key] = period;
+									double prevPeriod;
+									if (_catPeriodLast.TryGetValue(key, out prevPeriod))
+									{
+										if (System.Math.Abs(period - prevPeriod) > 0.03
+											&& _catPeriodReported.Add(key + "|" + period.ToString("0.0")))
+										{
+											// v1.11.3：周期日志关闭（探针已定案"动画提速"为真实落点），数据仅内部保留
+										}
+									}
+									else
+									{
+										// 首次：仅记录，不打日志
+										_catPeriodReported.Add(key);
+									}
+									_catPeriodLast[key] = period;
 								}
+								_catLastZeroMs[key] = nowMs;
 							}
-							else
-							{
-								// 首次：仅记录，不打日志
-								_catPeriodReported.Add(key);
-							}
-								_catPeriodLast[key] = period;
-							}
-							_catLastZeroMs[key] = nowMs;
 						}
+						_catTimerLast[key] = tNow;
 					}
-					_catTimerLast[key] = tNow;
 				}
 			}
 			catch { }
@@ -6172,20 +6175,172 @@ public void Initialize(XWModRuntimeContext context)
 	}
 
 	/// <summary>
-	/// 运行时组件注册表 `_runtimeByInstanceId`（Dictionary&lt;string, CharacterComponentRuntime&gt;）。
-	/// ★ 定案（10:11 日志）：**运行时组件（FireComponent/AttackComponent 等，派生自
-	/// CharacterComponentRuntime）不在 `componentList`（List&lt;ComponentBase&gt;）里**——
-	/// 那是另一个体系。找运行时组件必须走本注册表（按值类型匹配，避免 InstanceId 后缀问题）。
+	/// 取该角色全部**运行时组件**（CharacterComponentRuntime：FireComponent / AttackComponent /
+	/// CharacterTimerComponent / ProduceComponent / MagnetCoinComponent ...）。
+	///
+	/// ★ 0.34 → 0.35 关键修复：0.34 的私有字典 `ComponentManager._runtimeByInstanceId` 在 0.35 **被删除**
+	///   （改为 `_resourceComponents` 列表 + `_appliedCreationPlan/_plannedInstances` + `_extraInstances` 索引）。
+	///   旧实现只反射该字典 ⇒ 0.35 下 GetRuntimeDict 恒 null ⇒ FindComponentOfType/ComponentListHasType
+	///   全部失效（Fire/Attack/MagnetCoin/Hurt/Bowling 等运行态通道静默消失）。
+	///   0.35（以及 0.34，两个版本都有）提供**公开** `ComponentManager.ResourceComponents`
+	///   （IReadOnlyList&lt;CharacterComponentRuntime&gt;，涵盖附加的全部资源组件与动态组件）；
+	///   这里优先走公开 API；取不到时才依次回退旧 `_runtimeByInstanceId` 字典（0.34）
+	///   与 0.35 的私有 `_resourceComponents` + `_extraInstances`（反射兜底）。
 	/// </summary>
-	private static System.Collections.IDictionary GetRuntimeDict(ComponentManager cm)
+	private static System.Collections.Generic.List<CharacterComponentRuntime> GetRuntimeList(ComponentManager cm)
 	{
+		var list = new System.Collections.Generic.List<CharacterComponentRuntime>();
+		if (cm == null)
+		{
+			return list;
+		}
+		// ① 公开 API（0.34/0.35 通用）：ResourceComponents（已过滤 Released）
+		try
+		{
+			System.Collections.Generic.IReadOnlyList<CharacterComponentRuntime> rc = cm.ResourceComponents;
+			if (rc != null)
+			{
+				for (int i = 0; i < rc.Count; i++)
+				{
+					CharacterComponentRuntime r = rc[i];
+					if (r != null && !r.IsReleased)
+					{
+						list.Add(r);
+					}
+				}
+				if (list.Count > 0)
+				{
+					return list;
+				}
+			}
+		}
+		catch { }
+		// ② 0.34 回退：_runtimeByInstanceId 字典
 		try
 		{
 			FieldInfo fi = typeof(ComponentManager).GetField("_runtimeByInstanceId",
 				BindingFlags.Instance | BindingFlags.NonPublic);
-			return fi != null ? fi.GetValue(cm) as System.Collections.IDictionary : null;
+			if (fi != null && fi.GetValue(cm) is System.Collections.IDictionary dic)
+			{
+				foreach (object v in dic.Values)
+				{
+					if (v is CharacterComponentRuntime r && !r.IsReleased && !list.Contains(r))
+					{
+						list.Add(r);
+					}
+				}
+				if (list.Count > 0)
+				{
+					return list;
+				}
+			}
 		}
-		catch { return null; }
+		catch { }
+		// ③ 0.35 反射兜底：_resourceComponents + _extraInstances
+		try
+		{
+			FieldInfo frc = typeof(ComponentManager).GetField("_resourceComponents",
+				BindingFlags.Instance | BindingFlags.NonPublic);
+			if (frc != null && frc.GetValue(cm) is System.Collections.IEnumerable en)
+			{
+				foreach (object o in en)
+				{
+					if (o is CharacterComponentRuntime r && !r.IsReleased && !list.Contains(r))
+					{
+						list.Add(r);
+					}
+				}
+			}
+			FieldInfo fex = typeof(ComponentManager).GetField("_extraInstances",
+				BindingFlags.Instance | BindingFlags.NonPublic);
+			if (fex != null && fex.GetValue(cm) is System.Collections.IDictionary ex)
+			{
+				foreach (object v in ex.Values)
+				{
+					if (v is CharacterComponentRuntime r && !r.IsReleased && !list.Contains(r))
+					{
+						list.Add(r);
+					}
+				}
+			}
+		}
+		catch { }
+		return list;
+	}
+
+	/// <summary>
+	/// 运行时组件注册表（InstanceId → CharacterComponentRuntime 的只读快照）。
+	/// 0.35 兼容实现：由公开 `ResourceComponents` 构造；仅当公开 API 取不到时才回退私有字典。
+	/// 保留 IDictionary 返回形态供旧调用点（FindComponentOfType / ComponentListHasType / 诊断）复用。
+	/// </summary>
+	private static System.Collections.IDictionary GetRuntimeDict(ComponentManager cm)
+	{
+		var map = new System.Collections.Generic.Dictionary<string, CharacterComponentRuntime>(
+			StringComparer.Ordinal);
+		foreach (CharacterComponentRuntime r in GetRuntimeList(cm))
+		{
+			string id = null;
+			try { id = r.ComponentDefinition != null ? r.ComponentDefinition.InstanceId : null; }
+			catch { }
+			if (string.IsNullOrEmpty(id))
+			{
+				id = r.GetType().Name + "#" + map.Count;
+			}
+			if (!map.ContainsKey(id))
+			{
+				map[id] = r;
+			}
+		}
+		return map.Count > 0 ? map : null;
+	}
+
+	/// <summary>
+	/// 0.35 兼容：按 InstanceId 取运行时组件。优先调用公开 `ComponentManager.GetRuntime&lt;T&gt;(string)`
+	/// （0.34/0.35 都有）；若返回 null/抛异常/已释放，再回退遍历公开 `ResourceComponents`：
+	/// 逐个比对 ComponentDefinition.InstanceId（精确或 `前缀.` 后缀形式，如 character.attack.0）。
+	/// 这样 0.35 内部索引（_plannedInstances/_extraInstances）若有差异也不会静默丢掉整条通道。
+	/// </summary>
+	private static T GetRuntimeSafe<T>(ComponentManager cm, string instanceId) where T : CharacterComponentRuntime
+	{
+		if (cm == null || string.IsNullOrEmpty(instanceId))
+		{
+			return null;
+		}
+		try
+		{
+			T hit = cm.GetRuntime<T>(instanceId);
+			if (hit != null && !hit.IsReleased)
+			{
+				return hit;
+			}
+		}
+		catch { }
+		try
+		{
+			System.Collections.Generic.List<CharacterComponentRuntime> runtimes = GetRuntimeList(cm);
+			for (int i = 0; i < runtimes.Count; i++)
+			{
+				CharacterComponentRuntime r = runtimes[i];
+				if (r == null || !(r is T t) || t.IsReleased)
+				{
+					continue;
+				}
+				string id = null;
+				try { id = r.ComponentDefinition != null ? r.ComponentDefinition.InstanceId : null; }
+				catch { }
+				if (string.IsNullOrEmpty(id))
+				{
+					continue;
+				}
+				if (string.Equals(id, instanceId, StringComparison.Ordinal)
+					|| id.StartsWith(instanceId + ".", StringComparison.Ordinal))
+				{
+					return t;
+				}
+			}
+		}
+		catch { }
+		return null;
 	}
 
 	/// <summary>
@@ -6340,17 +6495,84 @@ public void Initialize(XWModRuntimeContext context)
 		return 0f;
 	}
 
+	/// <summary>
+	/// 0.35 兼容：按名字读成员——**先属性、后字段**，沿继承链逐层找（Instance+Static / Public+NonPublic）。
+	/// 0.35 把 TowerDefenseCharacterInstance.hitpoints、TowerDefenseCharacter.instance 等 public 字段改成了属性；
+	/// 老代码用 GetField 会得到 null。本助手同时兼容字段（0.34 及 0.35 仍是字段的成员）与属性（0.35 改名成员）。
+	/// 取不到/取值抛异常一律返回 false，调用方保留自己的兜底。
+	/// </summary>
+	private static bool TryGetMemberValue(object obj, string name, out object value)
+	{
+		value = null;
+		if (obj == null || string.IsNullOrEmpty(name))
+		{
+			return false;
+		}
+		const BindingFlags F = BindingFlags.Instance | BindingFlags.Static
+			| BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+		Type t = obj.GetType();
+		while (t != null && t != typeof(object))
+		{
+			try
+			{
+				PropertyInfo pi = t.GetProperty(name, F);
+				if (pi != null && pi.CanRead && pi.GetIndexParameters().Length == 0)
+				{
+					MethodInfo getter = pi.GetGetMethod(true);
+					value = pi.GetValue((getter != null && getter.IsStatic) ? null : obj);
+					return true;
+				}
+			}
+			catch { }
+			try
+			{
+				FieldInfo fi = t.GetField(name, F);
+				if (fi != null)
+				{
+					value = fi.GetValue(fi.IsStatic ? null : obj);
+					return true;
+				}
+			}
+			catch { }
+			t = t.BaseType;
+		}
+		return false;
+	}
+
+	/// <summary>取成员值；找不到/异常返回 null。</summary>
+	private static object GetMemberValue(object obj, string name)
+	{
+		object v;
+		return TryGetMemberValue(obj, name, out v) ? v : null;
+	}
+
+	/// <summary>
+	/// 读成员：优先用缓存的 FieldInfo（兼容 0.34 已实测仍为字段的成员）；缓存为空或取值为 null 时
+	/// 回退 TryGetMemberValue（属性/字段双查，兼容 0.35 字段→属性变化）。
+	/// </summary>
+	private static object ReadMember(object obj, FieldInfo cached, string name)
+	{
+		if (cached != null)
+		{
+			try
+			{
+				object v = cached.GetValue(cached.IsStatic ? null : obj);
+				if (v != null) { return v; }
+			}
+			catch { }
+		}
+		return GetMemberValue(obj, name);
+	}
+
 	private static T FindComponentOfType<T>(ComponentManager cm) where T : class	{
 		try
 		{
-			System.Collections.IDictionary dic = GetRuntimeDict(cm);
-			if (dic == null)
+			// 0.35 修复：直接遍历公开 ResourceComponents（0.34 同 API），不再依赖被删除的
+			//           ComponentManager._runtimeByInstanceId 私有字典。
+			System.Collections.Generic.List<CharacterComponentRuntime> runtimes = GetRuntimeList(cm);
+			for (int i = 0; i < runtimes.Count; i++)
 			{
-				return null;
-			}
-			foreach (object v in dic.Values)
-			{
-				if (v is T hit)
+				if (runtimes[i] is T hit)
 				{
 					return hit;
 				}
@@ -6369,13 +6591,15 @@ public void Initialize(XWModRuntimeContext context)
 	{
 		try
 		{
-			System.Collections.IDictionary dic = GetRuntimeDict(cm);
-			if (dic == null)
+			if (string.IsNullOrEmpty(typeName))
 			{
 				return false;
 			}
-			foreach (object v in dic.Values)
+			// 0.35 修复：公开 ResourceComponents（涵盖全部运行时组件）+ 0.34 旧字段回退见 GetRuntimeList。
+			System.Collections.Generic.List<CharacterComponentRuntime> runtimes = GetRuntimeList(cm);
+			for (int i = 0; i < runtimes.Count; i++)
 			{
+				CharacterComponentRuntime v = runtimes[i];
 				if (v != null && v.GetType().Name == typeName)
 				{
 					return true;
@@ -6394,22 +6618,23 @@ public void Initialize(XWModRuntimeContext context)
 	{
 		try
 		{
-			FieldInfo fi = typeof(ComponentManager).GetField("_runtimeByInstanceId",
-				BindingFlags.Instance | BindingFlags.NonPublic);
-			if (fi == null)
+			// 0.35：直接列公开 ResourceComponents 的 ComponentDefinition.InstanceId；兼容 0.34。
+			System.Collections.Generic.List<CharacterComponentRuntime> runtimes = GetRuntimeList(cm);
+			if (runtimes == null || runtimes.Count == 0)
 			{
-				return "?（找不到注册表字段）";
-			}
-			System.Collections.IDictionary dic = fi.GetValue(cm) as System.Collections.IDictionary;
-			if (dic == null)
-			{
-				return "?（注册表为空）";
+				return "?（运行时组件为空）";
 			}
 			var sb = new System.Text.StringBuilder();
-			foreach (object k in dic.Keys)
+			for (int i = 0; i < runtimes.Count; i++)
 			{
+				CharacterComponentRuntime r = runtimes[i];
+				if (r == null) { continue; }
+				string id = null;
+				try { id = r.ComponentDefinition != null ? r.ComponentDefinition.InstanceId : null; }
+				catch { }
+				if (string.IsNullOrEmpty(id)) { id = r.GetType().Name; }
 				if (sb.Length > 0) { sb.Append(','); }
-				sb.Append(k);
+				sb.Append(id);
 			}
 			return sb.Length > 0 ? sb.ToString() : "（空）";
 		}
@@ -6479,8 +6704,12 @@ public void Initialize(XWModRuntimeContext context)
 			// 1) componentList（数组，元素是组件实例）
 			try
 			{
-				System.Collections.IEnumerable list =
-					cm.componentList as System.Collections.IEnumerable;
+				// 0.35 适配：ComponentManager.componentList 由 public 字段改为 internal（0.34→0.35 API 变化）。
+				// 这里只是诊断输出，改用反射读取，避免编译期直接依赖其可见性。
+				System.Collections.IEnumerable list = null;
+				var _clField = typeof(ComponentManager).GetField("componentList",
+					System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+				if (_clField != null && _clField.GetValue(cm) is System.Collections.IEnumerable _clList) { list = _clList; }
 				int n = 0;
 				if (list != null)
 				{
@@ -6497,7 +6726,7 @@ public void Initialize(XWModRuntimeContext context)
 			// 2) 直接试一把：能不能按类型拿到
 			try
 			{
-				CannonComponent cc = cm.GetRuntime<CannonComponent>(CannonInstanceId);
+				CannonComponent cc = GetRuntimeSafe<CannonComponent>(cm, CannonInstanceId);
 				sb.Append("  GetRuntime(cannon)=").Append(cc == null ? "null" : cc.GetType().Name);
 			}
 			catch (Exception e2) { sb.Append(" GetRuntime(cannon) 抛:").Append(e2.Message); }
